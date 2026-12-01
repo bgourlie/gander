@@ -3,6 +3,7 @@ package cli
 import (
 	"bytes"
 	"context"
+	"errors"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -25,6 +26,7 @@ type fixture struct {
 	vars           map[string]string
 	srv            *releasetest.Server
 	exe            string // the running gander, for the self commands
+	osErr          error  // why Goose's releases can't run on this machine, if they can't
 	stdout, stderr bytes.Buffer
 }
 
@@ -68,6 +70,7 @@ func (f *fixture) run(args ...string) int {
 		},
 		NewClient:  func() *release.Client { return f.srv.Client() },
 		Executable: func() (string, error) { return f.exe, nil },
+		CheckOS:    func() error { return f.osErr },
 	})
 }
 
@@ -200,6 +203,64 @@ func TestUninstall(t *testing.T) {
 	}
 }
 
+// A linked build is named wherever a version can be, and used where it was built.
+// Removing the link leaves the build alone.
+func TestLink(t *testing.T) {
+	f := newFixture(t)
+	src := filepath.Join(filepath.Dir(f.dir), "goose")
+	build := filepath.Join(src, "build")
+	os.MkdirAll(build, 0o755)
+	os.WriteFile(filepath.Join(build, "goose"), []byte("#!/bin/sh\n"), 0o755)
+
+	if code := f.run("link", "v1.0", build); code != 1 {
+		t.Errorf("link named like a release: exit %d, want 1", code)
+	}
+	if code := f.run("link", "dev", f.dir); code != 1 {
+		t.Errorf("link to a folder with no goose: exit %d, want 1", code)
+	}
+	if links, _ := f.h.Links(); len(links) != 0 {
+		t.Errorf("failed links left %v", links)
+	}
+
+	f.dir = src
+	f.mustRun("link", "dev", "build") // relative to the current directory
+	f.mustRun("pin", "dev")
+	pin := filepath.Join(src, ".goose-version")
+	if b, _ := os.ReadFile(pin); string(b) != "dev\n" {
+		t.Errorf("pin dev wrote %q", b)
+	}
+	if got := firstFields(f.mustRun("current")); !slices.Equal(got, []string{"dev", filepath.Join(build, "goose")}) {
+		t.Errorf("current: %q, want dev and its goose", got)
+	}
+	if out := f.mustRun("dir"); out != build+"\n" {
+		t.Errorf("dir: %q, want %s", out, build)
+	}
+	f.mustRun("default", "dev")
+	if f.defaultVersion() != "dev" {
+		t.Errorf("default = %q after gander default dev", f.defaultVersion())
+	}
+	if got := firstFields(f.mustRun("list")); !slices.Contains(got, "dev") {
+		t.Errorf("list: %q, want dev among them", got)
+	}
+	goose := filepath.Join(build, "goose")
+	os.Rename(goose, goose+".moved")
+	if code := f.run("current"); code != 1 || f.stdout.Len() != 0 {
+		t.Errorf("current, with the linked build's goose gone: exit %d, stdout %q", code, f.stdout.String())
+	}
+	os.Rename(goose+".moved", goose)
+
+	f.mustRun("uninstall", "dev")
+	if _, err := os.Stat(filepath.Join(build, "goose")); err != nil {
+		t.Errorf("uninstalling the link touched the build: %v", err)
+	}
+	if f.defaultVersion() != "" {
+		t.Errorf("default = %q after removing its link, want none", f.defaultVersion())
+	}
+	if code := f.run("current"); code != 1 {
+		t.Errorf("current, pinned to a name nothing is linked as: exit %d, want 1", code)
+	}
+}
+
 // "self install" installs the latest Goose as the default when none is set, and with
 // --no-modify-path touches no startup file. "self uninstall" asks first, so with no
 // terminal it needs -y.
@@ -224,9 +285,42 @@ func TestSelfCommands(t *testing.T) {
 	if code := f.run("self", "uninstall"); code != 2 {
 		t.Errorf("self uninstall with no terminal and no -y: exit %d, want 2", code)
 	}
+	// A linked build lives outside gander's home, and stays when gander goes.
+	build := filepath.Join(filepath.Dir(f.h.Dir), "build")
+	os.MkdirAll(build, 0o755)
+	os.WriteFile(filepath.Join(build, "goose"), []byte("#!/bin/sh\n"), 0o755)
+	f.mustRun("link", "dev", build)
 	f.mustRun("self", "uninstall", "-y")
 	if _, err := os.Stat(f.h.Dir); err == nil {
 		t.Error("gander's home is still there")
+	}
+	if _, err := os.Stat(filepath.Join(build, "goose")); err != nil {
+		t.Errorf("self uninstall touched the linked build: %v", err)
+	}
+}
+
+// On a machine Goose's releases can't run on, self install changes nothing unless told
+// to skip the check; then it installs gander, to link a build, and no Goose release.
+func TestSelfInstallSkipOSCheck(t *testing.T) {
+	f := newFixture(t)
+	f.vars["HOME"] = filepath.Join(filepath.Dir(f.h.Dir), "user")
+	f.exe = filepath.Join(filepath.Dir(f.h.Dir), "download", "gander")
+	os.MkdirAll(filepath.Dir(f.exe), 0o755)
+	os.WriteFile(f.exe, []byte("#!/bin/sh\n"), 0o755)
+	f.osErr = errors.New("this system has glibc 2.34")
+
+	if code := f.run("self", "install", "--no-modify-path"); code != 1 {
+		t.Errorf("self install: exit %d, want 1", code)
+	}
+	if _, err := os.Stat(f.h.Dir); err == nil {
+		t.Error("a refused self install created gander's home")
+	}
+	f.mustRun("self", "install", "--no-modify-path", "--skip-os-check")
+	if _, err := os.Stat(filepath.Join(f.h.BinDir(), "gander")); err != nil {
+		t.Errorf("self install --skip-os-check didn't install gander: %v", err)
+	}
+	if installed, _ := f.h.Installed(); len(installed) != 0 || f.defaultVersion() != "" {
+		t.Errorf("self install --skip-os-check installed %v, default %q; want no release", installed, f.defaultVersion())
 	}
 }
 

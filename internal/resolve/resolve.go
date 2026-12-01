@@ -30,7 +30,7 @@ type Result struct {
 	Source    Source
 	File      string // the .goose-version or default file, for Pin and Default
 	Path      string // the compiler's absolute path
-	Installed bool
+	Installed bool   // always true for a linked build, which is an error if not linked
 }
 
 // Reason says why this version was chosen, for messages and "gander current".
@@ -70,11 +70,42 @@ func (e *NoVersionError) Error() string {
 	return fmt.Sprintf("no Goose version is selected: there's no %s in %s or above it, GANDER_GOOSE isn't set, and no default is set; run \"gander install\" to install the latest version and make it the default", versionfile.Name, e.Dir)
 }
 
-// Resolve returns the version in use.
+// NotLinkedError means a linked build's name was chosen, but nothing is linked as it.
+type NotLinkedError struct {
+	Version version.Version
+	Reason  string // why it was chosen, if it was
+}
+
+func (e *NotLinkedError) Error() string {
+	why := ""
+	if e.Reason != "" {
+		why = " (" + e.Reason + ")"
+	}
+	return fmt.Sprintf("%s isn't a release, and nothing is linked as it%s; name a release such as v2026.4, or link a build of Goose you made with \"gander link %s <folder>\"", e.Version, why, e.Version)
+}
+
+// Resolve returns the version in use. A linked build runs from where it was built, and
+// there's nothing to install, so one that isn't linked is a NotLinkedError.
 func Resolve(h home.Home, req Request) (Result, error) {
 	r, err := choose(h, req)
 	if err != nil {
 		return Result{}, err
+	}
+	if r.Version.IsLink() {
+		dir, ok, err := h.Link(r.Version)
+		if err != nil {
+			return Result{}, err
+		}
+		if !ok {
+			return Result{}, &NotLinkedError{Version: r.Version, Reason: r.Reason()}
+		}
+		r.Path, r.Installed = filepath.Join(dir, home.ExeName("goose")), true
+		// A build folder is often cleaned or rebuilt, so say so here rather than print
+		// a path that isn't there.
+		if fi, err := os.Stat(r.Path); err != nil || fi.IsDir() {
+			return Result{}, fmt.Errorf("Goose %s (%s) is linked to %s, which has no %s; build Goose there again, or run \"gander link %s <folder>\" to link another build", r.Version, r.Reason(), dir, home.ExeName("goose"), r.Version)
+		}
+		return r, nil
 	}
 	r.Path = h.Compiler(r.Version)
 	r.Installed = h.IsInstalled(r.Version)
@@ -83,14 +114,14 @@ func Resolve(h home.Home, req Request) (Result, error) {
 
 func choose(h home.Home, req Request) (Result, error) {
 	if req.Plus != "" {
-		v, err := version.Parse(req.Plus)
+		v, err := version.ParseAny(req.Plus)
 		if err != nil {
 			return Result{}, fmt.Errorf("+%s: %w", req.Plus, err)
 		}
 		return Result{Version: v, Source: Plus}, nil
 	}
 	if s := req.Getenv("GANDER_GOOSE"); s != "" {
-		v, err := version.Parse(s)
+		v, err := version.ParseAny(s)
 		if err != nil {
 			return Result{}, fmt.Errorf("GANDER_GOOSE: %w; set it to a version or unset it", err)
 		}

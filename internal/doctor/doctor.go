@@ -20,6 +20,7 @@ import (
 	"github.com/bgourlie/gander/internal/home"
 	"github.com/bgourlie/gander/internal/platform"
 	"github.com/bgourlie/gander/internal/resolve"
+	"github.com/bgourlie/gander/internal/version"
 )
 
 // Check is the outcome of one check. Name says which: "version", "path",
@@ -47,7 +48,7 @@ func Run(ctx context.Context, env Env, report func(Check)) {
 	report(versionCheck(r, err))
 	report(pathCheck(env))
 	report(environmentCheck(env.Getenv))
-	report(osCheck())
+	report(osCheck(r.Version))
 	if err != nil || !r.Installed {
 		return
 	}
@@ -150,8 +151,15 @@ func environmentCheck(getenv func(string) string) Check {
 	return c
 }
 
-func osCheck() Check {
+// osCheck checks the OS minimums of Goose's releases. They don't apply to a linked
+// build, which may well have been made on a machine below them.
+func osCheck(inUse version.Version) Check {
 	c := Check{Name: "os"}
+	if inUse.IsLink() {
+		c.OK = true
+		c.Summary = fmt.Sprintf("Goose's OS minimums are for its releases, not for %s, a linked build", inUse)
+		return c
+	}
 	t, err := platform.Detect()
 	if err == nil {
 		err = platform.Check(t)

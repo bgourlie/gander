@@ -210,3 +210,23 @@ func TestGanderMode(t *testing.T) {
 		t.Errorf("gander list with a bad GANDER_HOME: exit %d, stderr %q", code, stderr)
 	}
 }
+
+// goose runs a linked build where it was built, and says how to link a name nothing is
+// linked as.
+func TestProxyRunsLinkedBuild(t *testing.T) {
+	e := newE2E(t)
+	build := filepath.Join(filepath.Dir(e.home.Dir), "build")
+	os.MkdirAll(build, 0o755)
+	linkOrCopy(t, fakeCompiler(t), filepath.Join(build, home.ExeName("goose")))
+	if _, stderr, code := e.run(e.proj, "gander", nil, "link", "dev", build); code != 0 {
+		t.Fatalf("gander link: exit %d, stderr %q", code, stderr)
+	}
+	os.WriteFile(filepath.Join(e.proj, ".goose-version"), []byte("dev\n"), 0o644)
+	if stdout, stderr, _ := e.run(e.proj, "goose", nil, "version"); stdout != "goose build (runtime test)\n" {
+		t.Errorf("goose pinned to dev: stdout %q, stderr %q", stdout, stderr)
+	}
+	stdout, stderr, code := e.run(e.proj, "goose", nil, "+nope", "version")
+	if stdout != "" || code != 1 || !strings.Contains(stderr, "gander link nope") {
+		t.Errorf("goose +nope: exit %d, stdout %q, stderr %q", code, stdout, stderr)
+	}
+}

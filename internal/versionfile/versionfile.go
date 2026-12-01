@@ -1,5 +1,6 @@
 // Package versionfile reads and writes the one-version files gander uses: a project's
-// .goose-version and <home>/default.
+// .goose-version and <home>/default. A version file names a release, or a build linked
+// with "gander link".
 package versionfile
 
 import (
@@ -37,7 +38,7 @@ func Read(path string) (version.Version, error) {
 }
 
 // Parse reads the contents of a version file: exactly one version, with an optional
-// "v". Blank lines and lines starting with "#" are skipped.
+// "v", or a linked build's name. Blank lines and lines starting with "#" are skipped.
 func Parse(data []byte) (version.Version, error) {
 	text, err := decode(data)
 	if err != nil {
@@ -52,7 +53,7 @@ func Parse(data []byte) (version.Version, error) {
 		if found != "" {
 			return version.Version{}, fmt.Errorf("line %d: a version file holds one version, but it also has %q; remove the extra line", i+1, line)
 		}
-		if _, err := version.Parse(line); err != nil {
+		if _, err := version.ParseAny(line); err != nil {
 			return version.Version{}, fmt.Errorf("line %d: %w", i+1, err)
 		}
 		found = line
@@ -60,7 +61,7 @@ func Parse(data []byte) (version.Version, error) {
 	if found == "" {
 		return version.Version{}, errors.New("holds no version; write one, such as v2026.4, or delete the file")
 	}
-	return version.Parse(found)
+	return version.ParseAny(found)
 }
 
 // decode turns the file's bytes into text. Windows PowerShell 5.1's ">" writes UTF-16LE

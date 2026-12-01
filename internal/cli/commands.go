@@ -5,10 +5,13 @@ import (
 	"errors"
 	"flag"
 	"fmt"
+	"io/fs"
+	"os"
 	"path/filepath"
 	"slices"
 	"strings"
 
+	"github.com/bgourlie/gander/internal/home"
 	"github.com/bgourlie/gander/internal/install"
 	"github.com/bgourlie/gander/internal/release"
 	"github.com/bgourlie/gander/internal/resolve"
@@ -134,6 +137,10 @@ func cmdList(ctx context.Context, env *Env, args []string) error {
 	if err != nil {
 		return err
 	}
+	links, err := env.Home.Links()
+	if err != nil {
+		fmt.Fprintf(env.Stderr, "gander: warning: can't list the linked builds: %v\n", err)
+	}
 	def, hasDef, err := env.Home.Default()
 	if err != nil {
 		fmt.Fprintf(env.Stderr, "gander: warning: %v\n", err)
@@ -148,7 +155,11 @@ func cmdList(ctx context.Context, env *Env, args []string) error {
 		if hasCur && cur.Version == v {
 			n = append(n, "in use here")
 		}
-		if !isInstalled {
+		switch {
+		case isInstalled:
+		case v.IsLink():
+			n = append(n, "not linked")
+		default:
 			n = append(n, "not installed")
 		}
 		return n
@@ -157,13 +168,25 @@ func cmdList(ctx context.Context, env *Env, args []string) error {
 	if available {
 		return listAvailable(ctx, env, installed, notes)
 	}
-	if len(installed) == 0 {
+	if len(installed) == 0 && len(links) == 0 {
 		fmt.Fprintln(env.Stderr, `No Goose versions are installed; run "gander install" to install the latest`)
 	}
 	for _, v := range installed {
 		printVersion(env, v, notes(v, true))
 	}
-	if hasDef && !slices.Contains(installed, def) {
+	for _, v := range links {
+		dir, ok, err := env.Home.Link(v)
+		linked := "linked to " + dir
+		switch {
+		case err != nil:
+			fmt.Fprintf(env.Stderr, "gander: warning: %v\n", err)
+			linked = "broken link"
+		case !ok:
+			continue // unlinked since Links read the folder
+		}
+		printVersion(env, v, append([]string{linked}, notes(v, true)...))
+	}
+	if hasDef && !slices.Contains(installed, def) && !slices.Contains(links, def) {
 		printVersion(env, def, notes(def, false))
 	}
 	if hasCur && !cur.Installed && cur.Version != def {
@@ -269,7 +292,7 @@ func cmdDir(ctx context.Context, env *Env, args []string) error {
 	if !r.Installed {
 		return fmt.Errorf("Goose %s (%s) isn't installed; run \"gander install %s\"", r.Version, r.Reason(), r.Version)
 	}
-	fmt.Fprintln(env.Stdout, env.Home.VersionDir(r.Version))
+	fmt.Fprintln(env.Stdout, filepath.Dir(r.Path))
 	return nil
 }
 
@@ -282,9 +305,12 @@ func cmdUninstall(ctx context.Context, env *Env, args []string) error {
 	if err := operandCount(env, synopsis, ops, 1, 1); err != nil {
 		return err
 	}
-	v, err := version.Parse(ops[0])
+	v, err := version.ParseAny(ops[0])
 	if err != nil {
 		return err
+	}
+	if v.IsLink() {
+		return unlink(env, v)
 	}
 	if !env.Home.IsInstalled(v) {
 		installed, _ := env.Home.Installed()
@@ -301,13 +327,8 @@ func cmdUninstall(ctx context.Context, env *Env, args []string) error {
 		return err
 	}
 	fmt.Fprintf(env.Stderr, "Removed Goose %s\n", v)
-
-	// Clear the default only after the files are gone.
-	if def, ok, err := env.Home.Default(); err == nil && ok && def == v {
-		if err := env.Home.ClearDefault(); err != nil {
-			return fmt.Errorf("removed %s, but can't clear it as the default: %w; delete %s", v, err, env.Home.DefaultFile())
-		}
-		fmt.Fprintln(env.Stderr, `It was the default, so no default is set now; run "gander default <version>" to pick one`)
+	if err := clearDefault(env, v); err != nil {
+		return err
 	}
 	if r, err := env.inUse(); err == nil && r.Version == v && r.Named() {
 		fmt.Fprintf(env.Stderr, "Note: it's still %s, so goose will install it again when it runs here\n", r.Reason())
@@ -315,10 +336,118 @@ func cmdUninstall(ctx context.Context, env *Env, args []string) error {
 	return nil
 }
 
+// unlink removes the link v, and never the build it names.
+func unlink(env *Env, v version.Version) error {
+	dir, _, _ := env.Home.Link(v)
+	err := env.Home.Unlink(v)
+	if errors.Is(err, fs.ErrNotExist) {
+		return fmt.Errorf("nothing is linked as %s; \"gander list\" shows the versions and links", v)
+	}
+	if err != nil {
+		return fmt.Errorf("can't remove %s: %w", env.Home.LinkFile(v), err)
+	}
+	if dir != "" {
+		fmt.Fprintf(env.Stderr, "Unlinked %s, leaving the build in %s as it was\n", v, dir)
+	} else {
+		fmt.Fprintf(env.Stderr, "Unlinked %s\n", v)
+	}
+	return clearDefault(env, v)
+}
+
+// clearDefault clears the default if it's v, which was just removed. It runs only after
+// v is gone, so a failed removal leaves the default as it was.
+func clearDefault(env *Env, v version.Version) error {
+	if def, ok, err := env.Home.Default(); err == nil && ok && def == v {
+		if err := env.Home.ClearDefault(); err != nil {
+			return fmt.Errorf("removed %s, but can't clear it as the default: %w; delete %s", v, err, env.Home.DefaultFile())
+		}
+		fmt.Fprintln(env.Stderr, `It was the default, so no default is set now; run "gander default <version>" to pick one`)
+	}
+	return nil
+}
+
+func cmdLink(ctx context.Context, env *Env, args []string) error {
+	const synopsis = "link <name> <folder>"
+	ops, err := flags(env, "link", synopsis, args, nil)
+	if err != nil {
+		return err
+	}
+	if err := operandCount(env, synopsis, ops, 2, 2); err != nil {
+		return err
+	}
+	v, err := version.ParseLink(ops[0])
+	if err != nil {
+		return err
+	}
+	dir := ops[1]
+	if !filepath.IsAbs(dir) {
+		wd, err := env.WorkingDir()
+		if err != nil {
+			return err
+		}
+		switch {
+		case filepath.VolumeName(dir) != "":
+			// Windows: C:build is relative to drive C:'s own current folder, which
+			// gander can't see.
+			return fmt.Errorf("can't tell which folder %s is; name it with a full path", dir)
+		case strings.HasPrefix(dir, `\`) || strings.HasPrefix(dir, "/"):
+			// Windows: \src\build is rooted on the current folder's drive.
+			dir = filepath.VolumeName(wd) + dir
+		default:
+			dir = filepath.Join(wd, dir)
+		}
+	}
+	dir = filepath.Clean(dir)
+	exe := home.ExeName("goose")
+	fi, err := os.Stat(filepath.Join(dir, exe))
+	if err != nil || fi.IsDir() {
+		return fmt.Errorf("there's no %s in %s; name the folder that holds the goose you built: CMake's build folder, or with Visual Studio its Release or Debug folder", exe, dir)
+	}
+	// The goose that "which goose" finds is gander's, which would only run gander again.
+	if isGander(env, fi) {
+		return fmt.Errorf("the %s in %s is gander's own, not a build of Goose; name the folder that holds the goose you built", exe, dir)
+	}
+	if err := env.Home.SetLink(v, dir); err != nil {
+		return fmt.Errorf("can't write %s: %w", env.Home.LinkFile(v), err)
+	}
+	fmt.Fprintf(env.Stderr, "Linked %s to %s; try it with \"goose +%s version\"\n", v, dir, v)
+	return nil
+}
+
+// isGander reports whether fi is the running gander or the goose in gander's home.
+func isGander(env *Env, fi os.FileInfo) bool {
+	var paths []string
+	if exe, err := env.Executable(); err == nil {
+		paths = append(paths, exe)
+	}
+	paths = append(paths, filepath.Join(env.Home.BinDir(), home.ExeName("goose")))
+	for _, p := range paths {
+		if other, err := os.Stat(p); err == nil && os.SameFile(fi, other) {
+			return true
+		}
+	}
+	return false
+}
+
 // ensure installs v if it isn't installed. why, if set, says why this version, for the
 // message. With firstDefault, a version installed when no default is set becomes the
 // default.
+//
+// A linked build has nothing to install, and never becomes the default by itself: it
+// changes whenever it's rebuilt, which the default, used everywhere nothing is pinned,
+// shouldn't do without being asked.
 func ensure(ctx context.Context, env *Env, v version.Version, why string, firstDefault bool) error {
+	if v.IsLink() {
+		dir, ok, err := env.Home.Link(v)
+		if err != nil {
+			return err
+		}
+		if !ok {
+			return &resolve.NotLinkedError{Version: v, Reason: why}
+		}
+		fmt.Fprintf(env.Stderr, "Goose %s is linked to %s\n", v, dir)
+		return nil
+	}
 	if env.Home.IsInstalled(v) {
 		fmt.Fprintf(env.Stderr, "Goose %s is already installed\n", v)
 	} else {
@@ -350,10 +479,11 @@ func ensure(ctx context.Context, env *Env, v version.Version, why string, firstD
 	return nil
 }
 
-// versionArg reads a version operand, where "latest" means the latest release.
+// versionArg reads a version operand, where "latest" means the latest release. It may
+// also name a linked build.
 func versionArg(ctx context.Context, env *Env, s string) (version.Version, error) {
 	if s == "latest" {
 		return env.NewClient().LatestVersion(ctx)
 	}
-	return version.Parse(s)
+	return version.ParseAny(s)
 }

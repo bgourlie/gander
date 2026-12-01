@@ -6,6 +6,7 @@
 //	<home>/versions/<tag>/         an unpacked release, complete once .gander-installed exists
 //	<home>/versions/<tag>.lock     held while that version installs
 //	<home>/versions/.doctor/       the program "gander doctor" builds, while it runs
+//	<home>/links/<name>            one line: the folder of the build linked as <name>
 package home
 
 import (
@@ -18,6 +19,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/bgourlie/gander/internal/fsutil"
 	"github.com/bgourlie/gander/internal/version"
 	"github.com/bgourlie/gander/internal/versionfile"
 )
@@ -132,6 +134,62 @@ func (h Home) ClearDefault() error {
 		return nil
 	}
 	return err
+}
+
+// LinksDir holds a file for each build linked with "gander link".
+func (h Home) LinksDir() string { return filepath.Join(h.Dir, "links") }
+
+// LinkFile records the folder of the build linked as v.
+func (h Home) LinkFile(v version.Version) string {
+	return filepath.Join(h.LinksDir(), v.String())
+}
+
+// Link returns the folder of the build linked as v, which holds its goose. ok is false
+// when nothing is linked as v.
+func (h Home) Link(v version.Version) (dir string, ok bool, err error) {
+	data, err := os.ReadFile(h.LinkFile(v))
+	if errors.Is(err, fs.ErrNotExist) {
+		return "", false, nil
+	}
+	if err != nil {
+		return "", false, fmt.Errorf("can't read %s: %w", h.LinkFile(v), err)
+	}
+	dir = strings.TrimSpace(string(data))
+	if !filepath.IsAbs(dir) {
+		return "", false, fmt.Errorf("%s should hold the absolute path of a folder; run \"gander link %s <folder>\" again", h.LinkFile(v), v)
+	}
+	return dir, true, nil
+}
+
+// SetLink links v to the build in dir, an absolute path, replacing any earlier link.
+func (h Home) SetLink(v version.Version, dir string) error {
+	if err := os.MkdirAll(h.LinksDir(), 0o755); err != nil {
+		return err
+	}
+	return fsutil.WriteFile(h.LinkFile(v), []byte(dir+"\n"), 0o644)
+}
+
+// Unlink removes the link v. The build it named is left alone. It returns an error
+// matching fs.ErrNotExist when nothing is linked as v.
+func (h Home) Unlink(v version.Version) error { return os.Remove(h.LinkFile(v)) }
+
+// Links lists the linked builds' names, in order.
+func (h Home) Links() ([]version.Version, error) {
+	entries, err := os.ReadDir(h.LinksDir())
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	var vs []version.Version
+	for _, e := range entries {
+		// ParseLink also skips the temporary files of a link being written.
+		if v, err := version.ParseLink(e.Name()); err == nil && e.Type().IsRegular() {
+			vs = append(vs, v)
+		}
+	}
+	return vs, nil
 }
 
 // ExeName adds ".exe" on Windows.

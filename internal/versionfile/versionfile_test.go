@@ -55,7 +55,7 @@ func TestParse(t *testing.T) {
 		"two versions":   "v2026.4\nv2026.3\n",
 		"two tokens":     "v2026.4 v2026.3\n",
 		"inline comment": "v2026.4 # pinned\n",
-		"not a version":  "stable\n",
+		"not a version":  "v2026.x\n",
 		"path traversal": "../../etc\n",
 		"latest":         "latest\n",
 		"binary":         "\x00\x80\xfd",
@@ -66,12 +66,15 @@ func TestParse(t *testing.T) {
 			t.Errorf("%s: Parse = %q, want an error", name, v)
 		}
 	}
+	if v, err := Parse([]byte("master\n")); err != nil || !v.IsLink() || v.String() != "master" {
+		t.Errorf("Parse of a linked build's name = %q, %v; want the link master", v, err)
+	}
 }
 
 func TestReadNamesTheFile(t *testing.T) {
 	dir := t.TempDir()
 	p := filepath.Join(dir, Name)
-	os.WriteFile(p, []byte("nonsense\n"), 0o644)
+	os.WriteFile(p, []byte("not a version\n"), 0o644)
 	_, err := Read(p)
 	if err == nil || !strings.Contains(err.Error(), p) {
 		t.Errorf("Read error = %v, want one naming %s", err, p)

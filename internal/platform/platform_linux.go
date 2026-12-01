@@ -41,7 +41,7 @@ func check(Target) error {
 		return nil
 	}
 	if strings.Contains(filepath.Base(interp), "musl") {
-		return fmt.Errorf("Goose's Linux compiler needs glibc %s or later, and this system uses musl (%s); run Goose on a glibc distribution or in a container, or build it from source: https://github.com/aardappel/goose", minGlibc, interp)
+		return fmt.Errorf("Goose's Linux compiler needs glibc %s or later, and this system uses musl (%s); run Goose on a glibc distribution or in a container, or build Goose from source (https://github.com/aardappel/goose) and link it with \"gander link\"", minGlibc, interp)
 	}
 	if have != "" && !atLeast(have, minGlibc) {
 		return glibcTooOld(minGlibc, have)
@@ -50,7 +50,7 @@ func check(Target) error {
 }
 
 func glibcTooOld(need, have string) error {
-	return fmt.Errorf("Goose's Linux compiler needs glibc %s or later, and this system has glibc %s; use a newer distribution (RHEL 9 and Amazon Linux 2023 have 2.34) or a container, or build Goose from source: https://github.com/aardappel/goose", need, have)
+	return fmt.Errorf("Goose's Linux compiler needs glibc %s or later, and this system has glibc %s; use a newer distribution (RHEL 9 and Amazon Linux 2023 have 2.34) or a container, or build Goose from source (https://github.com/aardappel/goose) and link it with \"gander link\"", need, have)
 }
 
 // systemLibc finds the C library the way uv does (crates/uv-platform/src/libc.rs): the

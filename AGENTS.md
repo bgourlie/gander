@@ -32,7 +32,7 @@ One resolver returns the version, the reason it was chosen and the compiler's pa
 `current` and `doctor` all use it.
 
 A version file (`.goose-version` and `<home>/default`) holds one exact version, the `v`
-optional. A UTF-8 BOM is stripped, UTF-16 is decoded by its BOM, CR and surrounding whitespace
+optional, or a linked build's name. A UTF-8 BOM is stripped, UTF-16 is decoded by its BOM, CR and surrounding whitespace
 are trimmed, blank lines and `#` comments are skipped. Anything else is an error that names the
 file; a file that can't be read never falls through to the next source.
 
@@ -46,7 +46,25 @@ release list.
 Only in proxy mode, and only for a version named by `+version`, `GANDER_GOOSE` or a
 `.goose-version`. A missing default is an error, never a reinstall, and an auto-install never
 changes the default. `GANDER_AUTO_INSTALL=0` turns it off. Progress goes to stderr, and only
-when stderr is a terminal.
+when stderr is a terminal. A linked build is never installed.
+
+### Linked builds
+
+Goose publishes releases only, so `gander link <name> <folder>` names a build of Goose made
+by hand, such as one of master. The name goes anywhere a version does (`+master`,
+`GANDER_GOOSE`, `.goose-version`, the default); the resolver reads the folder from
+`<home>/links/<name>` and returns `<folder>/goose`, so goose runs the build where it is and a
+rebuild needs no relink. A compiler in its build folder finds its library in its build tree.
+A name is lowercase letters, digits and `-`, starting with a letter, and is never `latest` or
+`v` and a digit, so it can't be read as a release. A name nothing is linked as is an error
+that says to link it. A link never becomes the default by itself, and uninstalling it removes
+only the link.
+
+The OS minimums below are the releases', not Goose's: glibc 2.35 is Ubuntu 22.04's, the oldest
+image GitHub's runners offer, which Goose's Linux releases are built on; macOS 13.3 is the
+first whose C++ library has the floating-point `std::to_chars` Goose uses. So a build made on an older Linux runs, and
+`self install --skip-os-check` installs gander there to link it; `doctor` skips its OS check
+for a linked build.
 
 ### Environment
 
@@ -68,9 +86,10 @@ why token support, once removed, came back.
 | `gander list [--available]` | Installed versions, marking the default and the one in use here; `--available` lists every release. |
 | `gander current` | The version in use here, why, and its path. |
 | `gander dir` | The folder of the version in use (its `docs/`, `samples/`). |
-| `gander uninstall <version>` | Removes it. Uninstalling the default clears the default. |
-| `gander doctor` | Checks the version in use, which `goose` comes first on PATH, `GOOSE_STDLIB`/`GOOSE_TCCLIB`, the OS minimums, and the C compiler the version's `goose toolchain --json` reports; then builds and runs hello world with it. On macOS, a failed build is tried again with the selected developer tools' SDK, to name the fix when the default SDK doesn't suit them. Exits 1 on any problem. |
-| `gander self install [--no-modify-path]` | Copies the running gander to `<home>/bin` with `goose` beside it, and puts that folder on PATH; installs the latest Goose if there's no default. `install.sh` runs it, and running it again repairs an install. |
+| `gander uninstall <version>` | Removes it, or for a linked build only the link. Uninstalling the default clears the default. |
+| `gander link <name> <folder>` | Links a build of Goose made by hand, from the folder that holds its `goose`, as the version `<name>`. |
+| `gander doctor` | Checks the version in use, which `goose` comes first on PATH, `GOOSE_STDLIB`/`GOOSE_TCCLIB`, the OS minimums (not for a linked build), and the C compiler the version's `goose toolchain --json` reports; then builds and runs hello world with it. On macOS, a failed build is tried again with the selected developer tools' SDK, to name the fix when the default SDK doesn't suit them. Exits 1 on any problem. |
+| `gander self install [--no-modify-path] [--skip-os-check]` | Copies the running gander to `<home>/bin` with `goose` beside it, and puts that folder on PATH; installs the latest Goose if there's no default. Refuses a machine below Goose's OS minimums unless `--skip-os-check`, which then installs no Goose release. `install.sh` runs it, and running it again repairs an install. |
 | `gander self update [version]` | Updates the gander in `<home>/bin` to the latest release, never older unless a version is named. |
 | `gander self uninstall [-y]` | Removes gander's PATH setup, then only what gander made in `<home>`, versions included. |
 
@@ -92,6 +111,7 @@ Say "version", never "toolchain": `goose toolchain` is Goose's command for the C
   versions/.tmp-<tag>_*/ staging for an install or removal; swept only under <tag>'s lock
   versions/.doctor/      the program doctor builds, at a fixed path so Goose reuses one
                          build folder in GOOSE_HOME; removed when doctor is done
+  links/<name>           one line: the folder of the build linked as <name>
 ```
 
 `_` can't appear in a tag, so one version's staging pattern never matches another's.
@@ -138,9 +158,9 @@ gander leaves Goose's own `GOOSE_HOME` (`~/.goose`) alone; versions share it saf
 ```
 main.go          the mode from argv[0], and the //go:debug settings
 internal/
-  version/       parsing and ordering tags
+  version/       parsing and ordering tags, and linked builds' names
   versionfile/   reading and writing .goose-version and <home>/default
-  home/          the layout of <home>: the default, installed versions
+  home/          the layout of <home>: the default, installed versions, links
   resolve/       the resolver: version, reason, compiler path
   platform/      the build for this machine, OS minimums, exec errors, and whether a
                  program is running (a file per OS)

@@ -41,7 +41,7 @@ func (e *NoBuildError) Error() string {
 	for i, t := range Targets {
 		names[i] = t.String()
 	}
-	return fmt.Sprintf("Goose has no prebuilt compiler for %s; releases include %s. To use Goose here, build it from source: https://github.com/aardappel/goose",
+	return fmt.Sprintf("Goose has no prebuilt compiler for %s; releases include %s. To use Goose here, build it from source (https://github.com/aardappel/goose) and link it with \"gander link\"",
 		e.Platform, strings.Join(names, ", "))
 }
 
