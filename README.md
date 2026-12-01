@@ -20,13 +20,13 @@ startup files, and installs the latest Goose. Open a new terminal, or run
 - `GANDER_HOME=/some/folder` installs there instead; `GANDER_VERSION=v0.1.0` installs that
   release of gander.
 
-Windows support (x64, or Arm from Windows 11) is in a release candidate, v0.3.0-rc.1. The
+Windows support (x64, or Arm from Windows 11) is in a release candidate, v0.3.0-rc.2. The
 latest release has no Windows build yet, so install the release candidate by name, in
 PowerShell:
 
 ```powershell
-$env:GANDER_VERSION = 'v0.3.0-rc.1'
-irm https://github.com/bgourlie/gander/releases/download/v0.3.0-rc.1/install.ps1 | iex
+$env:GANDER_VERSION = 'v0.3.0-rc.2'
+irm https://github.com/bgourlie/gander/releases/download/v0.3.0-rc.2/install.ps1 | iex
 ```
 
 **Microsoft Defender** currently flags `gander.exe` as a virus (`Trojan:Win32/Bearfoos.A!ml`)
@@ -117,6 +117,9 @@ default. A version named by one of the first three is installed the first time i
 
 ### A build of your own
 
+`gander link` and `--skip-os-check` are new in the release candidate v0.3.0-rc.2, which
+`gander self update v0.3.0-rc.2` updates to.
+
 Goose publishes releases only, so to use its master branch, or a branch of your own,
 build it ([Goose's README](https://github.com/aardappel/goose#build-and-run) says how)
 and link the folder that holds its `goose` under a name:
@@ -136,7 +139,7 @@ have, but Goose built there runs there. Install gander with `--skip-os-check`, w
 it without a Goose release, then build Goose and link it:
 
 ```sh
-curl -fsSL https://github.com/bgourlie/gander/releases/latest/download/install.sh | sh -s -- --skip-os-check
+curl -fsSL https://github.com/bgourlie/gander/releases/download/v0.3.0-rc.2/install.sh | GANDER_VERSION=v0.3.0-rc.2 sh -s -- --skip-os-check
 ```
 
 ## Update and uninstall
