@@ -35,6 +35,30 @@ func TestParse(t *testing.T) {
 	}
 }
 
+// A linked build's name can't be read as a release, and can't be two names to a file
+// system that ignores case.
+func TestParseLink(t *testing.T) {
+	for _, s := range []string{"master", "dev", "my-branch-2", "vnext"} {
+		if v, err := ParseAny(s); err != nil || !v.IsLink() || v.String() != s {
+			t.Errorf("ParseAny(%q) = %q, %v; want the link %s", s, v, err, s)
+		}
+	}
+	for _, s := range []string{
+		"", "latest", "v2", "v2026.4", "v2026x", "2026", "Master", "my_build", "dev.1", "a/b", "..", "-x",
+		"con", "nul", "com1", "lpt9",
+	} {
+		if v, err := ParseLink(s); err == nil {
+			t.Errorf("ParseLink(%q) = %q, want an error", s, v)
+		}
+	}
+	if v, err := ParseAny("2026.4"); err != nil || v != MustParse("v2026.4") {
+		t.Errorf("ParseAny(2026.4) = %q, %v; want the release v2026.4", v, err)
+	}
+	if v, err := ParseAny("v2026x"); err == nil {
+		t.Errorf("ParseAny(v2026x) = %q, want an error", v)
+	}
+}
+
 func TestCompare(t *testing.T) {
 	// In ascending order.
 	want := []string{

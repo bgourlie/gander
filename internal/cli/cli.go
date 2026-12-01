@@ -1,5 +1,5 @@
 // Package cli is gander's own commands: install, pin, default, list, current, dir,
-// uninstall, doctor, and the self commands that install, update and remove gander.
+// uninstall, link, doctor, and the self commands that install, update and remove gander.
 package cli
 
 import (
@@ -15,6 +15,7 @@ import (
 	"github.com/bgourlie/gander/internal/buildinfo"
 	"github.com/bgourlie/gander/internal/home"
 	"github.com/bgourlie/gander/internal/install"
+	"github.com/bgourlie/gander/internal/platform"
 	"github.com/bgourlie/gander/internal/release"
 	"github.com/bgourlie/gander/internal/resolve"
 	"github.com/bgourlie/gander/internal/term"
@@ -36,6 +37,8 @@ type Env struct {
 
 	// Executable returns the running gander's path, for the self commands.
 	Executable func() (string, error)
+	// CheckOS says why Goose's releases can't run on this machine, or returns nil.
+	CheckOS func() error
 	// Stdin and StdinIsTerminal are for "self uninstall"'s question.
 	Stdin           io.Reader
 	StdinIsTerminal bool
@@ -52,23 +55,27 @@ Usage:
   gander list [--available]    List installed versions, or every release.
   gander current               Show the version in use here, why, and its path.
   gander dir                   Print the folder of the version in use.
-  gander uninstall <version>   Remove a version.
+  gander uninstall <version>   Remove a version, or a link but not its build.
+  gander link <name> <folder>  Use a build of Goose you made, such as one of
+                               master, as the version <name>, from the folder
+                               that holds its goose.
   gander doctor                Check that goose can build a program here, and say
                                what to do about anything in the way.
 
   gander self install          Put gander in its home folder and on PATH; the
                                install script runs this. --no-modify-path leaves
-                               PATH alone.
+                               PATH alone. --skip-os-check installs where Goose's
+                               releases can't run, to link a build made there.
   gander self update           Update gander to its latest release, or to the
                                release named after it.
   gander self uninstall        Remove gander, its PATH setup, and every version;
                                -y skips the question.
 
-A version is a release tag, such as v2026.4, or "latest".
+A version is a release tag, such as v2026.4, "latest", or a linked build's name.
 
 Run Goose itself as "goose". It uses, highest first: a leading +version argument
 (goose +v2026.3 build app.goose), GANDER_GOOSE, the nearest .goose-version, or
-the default. A version named by one of the first three is installed on first use
+the default. A release named by one of the first three is installed on first use
 unless GANDER_AUTO_INSTALL=0.
 
 Environment:
@@ -99,6 +106,7 @@ var commands = []command{
 	{"current", cmdCurrent},
 	{"dir", cmdDir},
 	{"uninstall", cmdUninstall},
+	{"link", cmdLink},
 	{"doctor", cmdDoctor},
 	{"self", cmdSelf},
 }
@@ -180,7 +188,14 @@ func Main() int {
 			c.Releases = release.GanderReleases
 			return c
 		},
-		Executable:      os.Executable,
+		Executable: os.Executable,
+		CheckOS: func() error {
+			t, err := platform.Detect()
+			if err == nil {
+				err = platform.Check(t)
+			}
+			return err
+		},
 		Stdin:           os.Stdin,
 		StdinIsTerminal: term.IsTerminal(os.Stdin),
 	})

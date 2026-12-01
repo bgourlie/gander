@@ -1,4 +1,5 @@
-// Package version parses and orders Goose's release tags.
+// Package version parses and orders Goose's release tags, and reads the names of builds
+// linked with "gander link".
 //
 // Tags look like v2026.4, v1.2.3 or v2.0-rc1. Numeric parts compare as numbers, and a
 // release with a suffix sorts below the same release without one.
@@ -11,10 +12,11 @@ import (
 	"strings"
 )
 
-// Version is one parsed release tag. Versions compare equal with == exactly when their
-// tags are the same.
+// Version is one parsed release tag, or the name of a build linked with "gander link".
+// Versions compare equal with == exactly when their tags or names are the same.
 type Version struct {
-	tag string // canonical, always starting with "v"
+	tag  string // canonical, always starting with "v"; or a linked build's name
+	link bool
 }
 
 // Parse reads a tag, with or without its leading "v". It accepts exactly
@@ -26,6 +28,47 @@ func Parse(s string) (Version, error) {
 		return Version{}, invalid(s)
 	}
 	return Version{tag: "v" + rest}, nil
+}
+
+// ParseLink reads the name of a build of Goose linked with "gander link", such as
+// master. A name is lowercase letters, digits and "-", starting with a letter, so it's
+// safe to use as a file name. Lowercase only, because macOS and Windows file systems
+// would take master and Master for the same link. It can't be "latest" or start like a
+// tag (v and a digit), so a name never stands for a release.
+func ParseLink(s string) (Version, error) {
+	if s == "latest" || len(s) > 1 && s[0] == 'v' && isDigit(s[1]) {
+		return Version{}, fmt.Errorf("%q would read as a release, so it can't name a linked build; pick a name such as master", s)
+	}
+	if s == "" || s[0] < 'a' || s[0] > 'z' || strings.Trim(s, "abcdefghijklmnopqrstuvwxyz0123456789-") != "" {
+		return Version{}, fmt.Errorf("%q can't name a linked build; a name is lowercase letters, digits and \"-\", starting with a letter, such as master", s)
+	}
+	if windowsDevice(s) {
+		return Version{}, fmt.Errorf("%q is a device on Windows, so it can't name a linked build; pick a name such as master", s)
+	}
+	return Version{tag: s, link: true}, nil
+}
+
+// windowsDevice reports whether s is a name Windows keeps for a device. Windows 10 reads
+// links\con as the console, so reading that link would wait for typing. Refused
+// everywhere, so a pin that works on one machine works on all.
+func windowsDevice(s string) bool {
+	switch s {
+	case "con", "prn", "aux", "nul":
+		return true
+	}
+	return len(s) == 4 && (s[:3] == "com" || s[:3] == "lpt") && isDigit(s[3])
+}
+
+// ParseAny reads a release tag or a linked build's name: anything goose can be asked
+// to use.
+func ParseAny(s string) (Version, error) {
+	if v, err := Parse(s); err == nil {
+		return v, nil
+	}
+	if v, err := ParseLink(s); err == nil {
+		return v, nil
+	}
+	return Version{}, fmt.Errorf("%q is not a Goose version or a linked build's name; versions look like v2026.4", s)
 }
 
 // split breaks a tag without its "v" into its numeric parts and suffix.
@@ -79,8 +122,11 @@ func invalid(s string) error {
 	return fmt.Errorf("%q is not a Goose version; versions look like v2026.4", s)
 }
 
-// String returns the tag, always with its "v".
+// String returns the tag, always with its "v", or the linked build's name.
 func (v Version) String() string { return v.tag }
+
+// IsLink reports whether v names a linked build rather than a release.
+func (v Version) IsLink() bool { return v.link }
 
 // IsZero reports whether v is the zero Version.
 func (v Version) IsZero() bool { return v.tag == "" }
@@ -91,10 +137,10 @@ func (v Version) Suffix() string {
 	return suffix
 }
 
-// Compare orders a and b, returning -1, 0 or +1. Numeric parts compare as numbers,
-// missing parts count as zero, a suffix sorts below its release, and suffixes compare
-// naturally (rc9 before rc10). Tags that are still equal, such as v1.2 and v1.2.0,
-// fall back to comparing the strings, so only identical tags compare equal.
+// Compare orders release tags a and b, returning -1, 0 or +1. Numeric parts compare as
+// numbers, missing parts count as zero, a suffix sorts below its release, and suffixes
+// compare naturally (rc9 before rc10). Tags that are still equal, such as v1.2 and
+// v1.2.0, fall back to comparing the strings, so only identical tags compare equal.
 func Compare(a, b Version) int {
 	an, as := a.parts()
 	bn, bs := b.parts()

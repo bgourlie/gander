@@ -13,9 +13,10 @@ import (
 )
 
 // Uninstall removes gander: its PATH setup, then only the names gander created in its
-// home, the installed versions among them, then the home itself if that leaves it
-// empty. Deleting the whole folder would delete whatever else is there: a user who had
-// linked ~/.cargo/bin to ~/bin lost ~/bin to rustup (rustup#1072).
+// home, the installed versions and the links among them (never the builds the links
+// name), then the home itself if that leaves it empty. Deleting the whole folder would
+// delete whatever else is there: a user who had linked ~/.cargo/bin to ~/bin lost ~/bin
+// to rustup (rustup#1072).
 // Every step can be repeated, so running it again finishes a removal that failed.
 func (e *Env) Uninstall() error {
 	if err := e.owned("remove"); err != nil {
@@ -41,6 +42,7 @@ func (e *Env) Uninstall() error {
 		}
 	}
 	removed(e.Home.VersionsDir(), fsutil.RemoveAll(e.Home.VersionsDir()))
+	removed(e.Home.LinksDir(), fsutil.RemoveAll(e.Home.LinksDir()))
 	removed(e.Home.DefaultFile(), os.Remove(e.Home.DefaultFile()))
 	removed(e.envFile(), os.Remove(e.envFile()))
 	// Files a failed update or install script left behind, and on Windows the binaries

@@ -115,6 +115,30 @@ default. A version named by one of the first three is installed the first time i
 
 `gander help` lists everything.
 
+### A build of your own
+
+Goose publishes releases only, so to use its master branch, or a branch of your own,
+build it ([Goose's README](https://github.com/aardappel/goose#build-and-run) says how)
+and link the folder that holds its `goose` under a name:
+
+```sh
+gander link master ~/src/goose/build   # build/Release or build/Debug with Visual Studio
+goose +master version
+gander pin master                      # or gander default master
+```
+
+The name goes anywhere a version does. goose runs the build where it is, so rebuilding is
+enough to pick up changes. `gander uninstall master` removes the link and leaves the build
+alone.
+
+Goose's Linux releases need glibc 2.35 or later, which RHEL 9 and Amazon Linux 2023 don't
+have, but Goose built there runs there. Install gander with `--skip-os-check`, which installs
+it without a Goose release, then build Goose and link it:
+
+```sh
+curl -fsSL https://github.com/bgourlie/gander/releases/latest/download/install.sh | sh -s -- --skip-os-check
+```
+
 ## Update and uninstall
 
 ```sh

@@ -13,7 +13,7 @@ import (
 	"github.com/bgourlie/gander/internal/version"
 )
 
-const selfSynopsis = "self install [--no-modify-path] | self update [version] | self uninstall [-y]"
+const selfSynopsis = "self install [--no-modify-path] [--skip-os-check] | self update [version] | self uninstall [-y]"
 
 func cmdSelf(ctx context.Context, env *Env, args []string) error {
 	if len(args) == 0 {
@@ -42,10 +42,11 @@ func cmdSelf(ctx context.Context, env *Env, args []string) error {
 }
 
 func selfInstall(ctx context.Context, env *Env, s *self.Env, args []string) error {
-	const synopsis = "self install [--no-modify-path]"
-	var noModifyPath bool
+	const synopsis = "self install [--no-modify-path] [--skip-os-check]"
+	var noModifyPath, skipOSCheck bool
 	ops, err := flags(env, "self install", synopsis, args, func(fs *flag.FlagSet) {
 		fs.BoolVar(&noModifyPath, "no-modify-path", false, "")
+		fs.BoolVar(&skipOSCheck, "skip-os-check", false, "")
 	})
 	if err != nil {
 		return err
@@ -53,20 +54,20 @@ func selfInstall(ctx context.Context, env *Env, s *self.Env, args []string) erro
 	if err := operandCount(env, synopsis, ops, 0, 0); err != nil {
 		return err
 	}
-	// Refuse a machine Goose can't run on before changing anything.
-	t, err := platform.Detect()
-	if err != nil {
-		return err
-	}
-	if err := platform.Check(t); err != nil {
-		return err
+	// Refuse a machine Goose's releases can't run on before changing anything. A build
+	// of Goose made there can still run, so --skip-os-check installs gander to link it.
+	osErr := env.CheckOS()
+	if osErr != nil && !skipOSCheck {
+		return fmt.Errorf("%w; to install gander for that, pass --skip-os-check", osErr)
 	}
 	if err := s.Install(!noModifyPath); err != nil {
 		return err
 	}
 	// rustup installs stable the same way: so "goose" works straight away.
 	var gooseErr error
-	if _, hasDef, err := env.Home.Default(); err == nil && !hasDef {
+	if osErr != nil {
+		fmt.Fprintf(env.Stderr, "gander: warning: %v; gander installed no Goose release\n", osErr)
+	} else if _, hasDef, err := env.Home.Default(); err == nil && !hasDef {
 		v, err := env.NewClient().LatestVersion(ctx)
 		if err == nil {
 			err = ensure(ctx, env, v, "the latest release", true)

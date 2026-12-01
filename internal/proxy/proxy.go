@@ -19,6 +19,7 @@ import (
 	"github.com/bgourlie/gander/internal/install"
 	"github.com/bgourlie/gander/internal/resolve"
 	"github.com/bgourlie/gander/internal/term"
+	"github.com/bgourlie/gander/internal/version"
 )
 
 // Env is what the proxy runs with.
@@ -63,12 +64,21 @@ func Prepare(ctx context.Context, env Env) (path string, args []string, err erro
 	}
 	fi, err := os.Stat(r.Path)
 	if err != nil {
-		return "", nil, fmt.Errorf("Goose %s's compiler is missing (%v); run \"gander uninstall %s\" and then \"gander install %s\"", r.Version, err, r.Version, r.Version)
+		return "", nil, fmt.Errorf("Goose %s's compiler is missing (%v); %s", r.Version, err, repair(r.Version))
 	}
 	if isSelf(fi) {
-		return "", nil, fmt.Errorf("%s is gander itself, not Goose's compiler; run \"gander uninstall %s\" and then \"gander install %s\"", r.Path, r.Version, r.Version)
+		return "", nil, fmt.Errorf("%s is gander itself, not Goose's compiler; %s", r.Path, repair(r.Version))
 	}
 	return r.Path, args, nil
+}
+
+// repair says how to put back v's compiler: install the release again, or link the
+// build again.
+func repair(v version.Version) string {
+	if v.IsLink() {
+		return fmt.Sprintf("run \"gander link %s <folder>\" with the folder that holds a build of Goose", v)
+	}
+	return fmt.Sprintf("run \"gander uninstall %s\" and then \"gander install %s\"", v, v)
 }
 
 // autoInstall installs a version named by +version, GANDER_GOOSE or a pin. A missing
